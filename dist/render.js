@@ -31,8 +31,8 @@ export function render(canvas, template, draft, originals, replacement = null) {
 
   if (!parade.front) drawParade();
   drawPhoto(ctx, template.photo, draft, originals.portrait, replacement);
-  drawName(ctx, template.name, draft.name);
-  drawRole(ctx, template.role, draft.role);
+  const badgeTop = drawRole(ctx, template.role, draft.role, template.textRight);
+  drawName(ctx, template.name, draft.name, template.textRight, badgeTop);
   if (parade.front) drawParade();
 }
 
@@ -67,34 +67,78 @@ function font(ctx, family, size, spacing = 0) {
   ctx.letterSpacing = `${spacing}px`;
 }
 
-function drawName(ctx, spec, value) {
-  if (!value) return;
-  const lines = value.split('\n');
+function textWidth(ctx, text) {
+  const metrics = ctx.measureText(text);
+  return Math.max(metrics.width, metrics.actualBoundingBoxRight);
+}
+
+function drawName(ctx, spec, value, right, badgeTop) {
+  const name = value.trim();
+  if (!name) return;
+
+  const lines = name.split('\n');
+  const availableWidth = right - spec.x;
+  const lastBaseline = badgeTop - spec.badgeGap;
   font(ctx, 'Enigma', spec.size, spec.tracking);
-  const maxWidth = Math.max(1, ...lines.map(line => ctx.measureText(line).width));
+  const widestLine = Math.max(1, ...lines.map(line => textWidth(ctx, line)));
   const blockHeight = .7 * spec.size + (lines.length - 1) * spec.leading;
-  let scale = Math.min(1, spec.w / maxWidth, spec.h / blockHeight);
-  // Figma's measured defaults include rounded layer dimensions.
-  if (value === spec.value) scale = 1;
+  const scale = Math.min(1, availableWidth / widestLine, spec.height / blockHeight);
   font(ctx, 'Enigma', spec.size * scale, spec.tracking * scale);
   ctx.fillStyle = spec.color;
   lines.forEach((line, index) => {
-    ctx.fillText(line, spec.x, spec.y + (.7 * spec.size + index * spec.leading) * scale);
+    const baseline = lastBaseline - (lines.length - 1 - index) * spec.leading * scale;
+    ctx.fillText(line, spec.x, baseline);
   });
 }
 
-function drawRole(ctx, spec, value) {
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+function roleLines(ctx, role, maxWidth) {
+  const lines = [];
+  let line = '';
+  for (const word of role.split(/\s+/)) {
+    const next = line ? line + ' ' + word : word;
+    if (textWidth(ctx, next) <= maxWidth) {
+      line = next;
+      continue;
+    }
+    if (line) lines.push(line);
+    line = '';
+    for (const { segment } of graphemes.segment(word)) {
+      if (line && textWidth(ctx, line + segment) > maxWidth) {
+        lines.push(line);
+        line = '';
+      }
+      line += segment;
+    }
+  }
+  if (line || !lines.length) lines.push(line);
+  return lines;
+}
+
+function drawRole(ctx, spec, value, right) {
+  const size = 21;
+  const leading = 26;
+  font(ctx, 'Favorit', size);
+  const availableWidth = right - spec.x - spec.left - spec.right;
+  const lines = roleLines(ctx, value.trim().toUpperCase(), availableWidth);
+  const labelWidth = Math.max(...lines.map(line => textWidth(ctx, line)));
+  const badgeWidth = Math.min(right - spec.x, Math.round(labelWidth + spec.left + spec.right));
+  const extraHeight = (lines.length - 1) * leading;
+  const badgeTop = spec.y - extraHeight;
+  const badgeHeight = spec.h + extraHeight;
+
   ctx.strokeStyle = spec.color;
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(spec.x + 1, spec.y + 1, spec.w - 2, spec.h - 2, (spec.h - 2) / 2);
+  ctx.roundRect(spec.x + 1, badgeTop + 1, badgeWidth - 2, badgeHeight - 2, (spec.h - 2) / 2);
   ctx.stroke();
-  const role = value.toUpperCase();
-  font(ctx, 'Favorit', 21);
-  const area = spec.w - spec.left - spec.right;
-  const scale = value === spec.value ? 1 : Math.min(1, area / Math.max(1, ctx.measureText(role).width));
-  font(ctx, 'Favorit', 21 * scale);
+
   ctx.fillStyle = spec.color;
-  const x = value === spec.value ? spec.x + spec.left : spec.x + spec.left + (area - ctx.measureText(role).width) / 2;
-  ctx.fillText(role, x, spec.y + spec.h / 2 + .35 * 21 * scale);
+  lines.forEach((line, index) => {
+    const x = spec.x + spec.left + (labelWidth - textWidth(ctx, line)) / 2;
+    const baseline = badgeTop + spec.h / 2 + .35 * size + index * leading;
+    ctx.fillText(line, x, baseline);
+  });
+  return badgeTop;
 }
