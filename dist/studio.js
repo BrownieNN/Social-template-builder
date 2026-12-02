@@ -1,0 +1,325 @@
+import { templates, width, height } from './templates.js';
+import { coverSize, defaultDraft, loadImage, render } from './render.js';
+
+const el = id => document.getElementById(id);
+const canvas = el('preview-canvas');
+const fields = el('fields');
+const picker = el('picker');
+const options = el('template-options');
+const artboard = el('artboard');
+let template = templates[0];
+let draft = defaultDraft(template);
+let originals;
+let currentImage = null;
+let photoOperation = 0;
+let selection = 0;
+let drag = null;
+let saveTimer;
+let feedbackTimer;
+let assetsReady = false;
+const drafts = new Map();
+const adjusted = new Map();
+const bytesToMB = 1024 * 1024;
+let database;
+
+function localDB() {
+  if (!database) {
+    database = new Promise((resolve, reject) => {
+      const request = indexedDB.open('enigma-social-studio', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('drafts');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+  return database;
+}
+
+async function loadDraft(id) {
+  const db = await localDB();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction('drafts').objectStore('drafts').get(id);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function saveDraft(id, value) {
+  const db = await localDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('drafts', 'readwrite');
+    transaction.objectStore('drafts').put(value, id);
+    transaction.oncomplete = resolve;
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
+function showFeedback(message) {
+  const box = el('feedback');
+  box.textContent = message;
+  box.hidden = false;
+  clearTimeout(feedbackTimer);
+  feedbackTimer = setTimeout(() => { box.hidden = true; }, 4500);
+}
+
+function persist(id = template.id, value = draft) {
+  clearTimeout(saveTimer);
+  saveTimer = undefined;
+  const record = { ...value };
+  if (id === template.id) el('save-state').textContent = 'Saving…';
+  return saveDraft(id, record).then(() => {
+    if (id === template.id) el('save-state').textContent = 'Saved on this device';
+  }).catch(() => {
+    if (id === template.id) el('save-state').textContent = 'Draft open in this tab';
+  });
+}
+
+function hasEdits() {
+  return draft.name !== template.name.value || draft.role !== template.role.value || !!draft.photo;
+}
+
+function repaint() {
+  if (!assetsReady) return;
+  render(canvas, template, draft, originals, currentImage);
+  canvas.setAttribute('aria-label', `${template.category}, ${template.title}. ${draft.name.replaceAll('\n', ' ')}. ${draft.role}.`);
+  artboard.classList.toggle('crop-ready', !!currentImage);
+  el('reset').disabled = !hasEdits();
+}
+
+function update(changes, immediate = false) {
+  Object.assign(draft, changes);
+  repaint();
+  clearTimeout(saveTimer);
+  if (immediate) void persist();
+  else {
+    el('save-state').textContent = 'Saving…';
+    saveTimer = setTimeout(() => void persist(), 150);
+  }
+}
+
+function buildFields() {
+  el('category').textContent = template.category;
+  el('editor-title').textContent = template.title;
+  fields.innerHTML = `
+    <div class="field"><label for="name-field" class="field-label">Name</label>
+      <textarea id="name-field" rows="2" maxlength="120" aria-describedby="name-hint" spellcheck="false"></textarea>
+      <span id="name-hint" class="hint">Use a line break for a two-line name.</span>
+    </div>
+    <label class="field"><span class="field-label">Role</span>
+      <input id="role-field" type="text" maxlength="110" spellcheck="false">
+    </label>`;
+  el('name-field').value = draft.name;
+  el('role-field').value = draft.role;
+  el('name-field').addEventListener('input', event => update({ name: event.target.value }));
+  el('role-field').addEventListener('input', event => update({ role: event.target.value }));
+  if (!template.photo.editable) return;
+
+  const portrait = document.createElement('section');
+  portrait.className = 'field portrait';
+  portrait.setAttribute('aria-labelledby', 'portrait-label');
+  portrait.innerHTML = `
+    <div class="portrait-head"><span id="portrait-label" class="field-label">Portrait</span><button type="button" class="button quiet" id="choose-photo">Replace photo</button></div>
+    <input id="photo-file" type="file" accept="image/*" hidden>
+    <div class="hint">${template.photo.w} × ${template.photo.h} px frame</div>
+    <div class="portrait-controls" id="photo-controls">
+      <p class="hint">Drag the photo in the preview or use the sliders.</p>
+      <label class="adjust-row">Horizontal<input id="crop-x" type="range" min="0" max="100" step="1"></label>
+      <label class="adjust-row">Vertical<input id="crop-y" type="range" min="0" max="100" step="1"></label>
+      <label class="adjust-row">Zoom<input id="crop-zoom" type="range" min="100" max="400" step="1"></label>
+      <div class="adjust-actions">
+        <button type="button" class="text-button" id="center-photo">Center photo</button>
+        <button type="button" class="text-button" id="original-photo">Use original photo</button>
+      </div>
+    </div>`;
+  fields.append(portrait);
+  el('choose-photo').onclick = () => el('photo-file').click();
+  el('photo-file').onchange = event => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (file) void replacePhoto(file);
+  };
+  for (const [id, key] of [['crop-x', 'x'], ['crop-y', 'y'], ['crop-zoom', 'zoom']]) {
+    el(id).oninput = event => update({ [key]: Number(event.target.value) / 100 });
+  }
+  el('center-photo').onclick = () => {
+    update({ x: .5, y: .5, zoom: 1 }, true);
+    refreshCropControls();
+  };
+  el('original-photo').onclick = () => {
+    photoOperation++;
+    adjusted.delete(template.id);
+    currentImage = null;
+    update({ photo: null, x: .5, y: .5, zoom: 1 }, true);
+    refreshCropControls();
+    el('choose-photo').focus();
+  };
+  refreshCropControls();
+}
+
+function refreshCropControls() {
+  if (!template.photo.editable) return;
+  el('photo-controls').hidden = !currentImage;
+  el('crop-x').value = draft.x * 100;
+  el('crop-y').value = draft.y * 100;
+  el('crop-zoom').value = draft.zoom * 100;
+}
+
+async function imageFromBlob(blob) {
+  const url = URL.createObjectURL(blob);
+  try { return await loadImage(url); }
+  finally { URL.revokeObjectURL(url); }
+}
+
+async function replacePhoto(file) {
+  const id = template.id;
+  const operation = ++photoOperation;
+  try {
+    if (file.size > 40 * bytesToMB) throw new Error('Choose an image under 40 MB.');
+    const source = await imageFromBlob(file);
+    const factor = Math.min(1, 3200 / Math.max(source.naturalWidth, source.naturalHeight));
+    const upload = document.createElement('canvas');
+    upload.width = Math.max(1, Math.round(source.naturalWidth * factor));
+    upload.height = Math.max(1, Math.round(source.naturalHeight * factor));
+    upload.getContext('2d').drawImage(source, 0, 0, upload.width, upload.height);
+    const blob = await new Promise(resolve => upload.toBlob(resolve, 'image/webp', .95));
+    if (!blob) throw new Error('This photo could not be prepared.');
+    const nextImage = await imageFromBlob(blob);
+    if (id !== template.id || operation !== photoOperation) return;
+    currentImage = nextImage;
+    adjusted.set(id, nextImage);
+    update({ photo: blob, x: .5, y: .5, zoom: 1 }, true);
+    refreshCropControls();
+  } catch (error) {
+    if (id === template.id && operation === photoOperation) showFeedback(error.message);
+  }
+}
+
+async function selectTemplate(next) {
+  const request = ++selection;
+  photoOperation++;
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+    if (drafts.has(template.id)) void persist();
+  }
+  if (!drafts.has(next.id)) {
+    const previous = await loadDraft(next.id).catch(() => null);
+    if (request !== selection) return;
+    drafts.set(next.id, { ...defaultDraft(next), ...previous });
+  }
+  if (request !== selection) return;
+  const nextDraft = drafts.get(next.id);
+  if (nextDraft.photo && !adjusted.has(next.id)) {
+    const image = await imageFromBlob(nextDraft.photo).catch(() => null);
+    if (request !== selection) return;
+    if (image) adjusted.set(next.id, image);
+    else nextDraft.photo = null;
+  }
+  template = next;
+  draft = nextDraft;
+  currentImage = adjusted.get(template.id) || null;
+  try { localStorage.setItem('enigma-active-template', template.id); } catch {}
+  buildFields();
+  repaint();
+  for (const option of options.children) option.setAttribute('aria-pressed', option.dataset.template === template.id);
+}
+
+function canvasPoint(event) {
+  const bounds = canvas.getBoundingClientRect();
+  return { x: (event.clientX - bounds.left) * width / bounds.width,
+    y: (event.clientY - bounds.top) * height / bounds.height };
+}
+
+const clamp = value => Math.max(0, Math.min(1, value));
+canvas.addEventListener('pointerdown', event => {
+  if (!currentImage || !event.isPrimary || event.button !== 0) return;
+  const photo = template.photo;
+  const point = canvasPoint(event);
+  if (point.x < photo.x || point.x > photo.x + photo.w || point.y < photo.y || point.y > photo.y + photo.h) return;
+  const size = coverSize(photo, currentImage, draft.zoom);
+  drag = { ...point, left: draft.x, top: draft.y, dx: size.w - photo.w, dy: size.h - photo.h };
+  canvas.setPointerCapture(event.pointerId);
+  artboard.classList.add('dragging');
+});
+canvas.addEventListener('pointermove', event => {
+  if (!drag || !canvas.hasPointerCapture(event.pointerId)) return;
+  const point = canvasPoint(event);
+  update({
+    x: drag.dx > .01 ? clamp(drag.left - (point.x - drag.x) / drag.dx) : drag.left,
+    y: drag.dy > .01 ? clamp(drag.top - (point.y - drag.y) / drag.dy) : drag.top,
+  });
+  refreshCropControls();
+});
+canvas.addEventListener('lostpointercapture', () => {
+  if (!drag) return;
+  drag = null;
+  artboard.classList.remove('dragging');
+  void persist();
+});
+
+el('browse').onclick = () => picker.showModal();
+el('close-picker').onclick = () => picker.close();
+picker.addEventListener('click', event => { if (event.target === picker) picker.close(); });
+fields.addEventListener('submit', event => event.preventDefault());
+el('reset').onclick = () => {
+  photoOperation++;
+  adjusted.delete(template.id);
+  currentImage = null;
+  update(defaultDraft(template), true);
+  buildFields();
+};
+el('download').onclick = () => {
+  const slug = draft.name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const name = ['people-spotlight', slug, template.id].filter(Boolean).join('-');
+  canvas.toBlob(blob => {
+    if (!blob) return showFeedback('The PNG could not be exported. Try again.');
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `${name}.png`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }, 'image/png');
+};
+
+async function init() {
+  let last;
+  try { last = localStorage.getItem('enigma-active-template'); } catch {}
+  const initial = templates.find(item => item.id === last) || templates[0];
+  const assets = ['portrait.png', ...templates.map(item => item.parade.src)];
+  const [images] = await Promise.all([
+    Promise.all(assets.map(async asset => [asset === 'portrait.png' ? 'portrait' : asset, await loadImage('./assets/' + asset)])),
+    Promise.all([document.fonts.load('120px Enigma'), document.fonts.load('21px Favorit')]),
+  ]);
+  originals = Object.fromEntries(images);
+  assetsReady = true;
+  await selectTemplate(initial);
+
+  for (const item of templates) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'template-option';
+    button.dataset.template = item.id;
+    button.setAttribute('aria-pressed', item.id === template.id);
+    const thumb = document.createElement('canvas');
+    thumb.width = 324;
+    thumb.height = 405;
+    thumb.setAttribute('aria-hidden', 'true');
+    render(thumb, item, defaultDraft(item), originals);
+    const label = document.createElement('span');
+    label.className = 'template-label';
+    label.textContent = item.title;
+    button.append(thumb, label);
+    button.onclick = async () => {
+      await selectTemplate(item);
+      picker.close();
+    };
+    options.append(button);
+  }
+  artboard.setAttribute('aria-busy', 'false');
+  el('download').disabled = false;
+}
+
+init().catch(() => {
+  artboard.setAttribute('aria-busy', 'false');
+  showFeedback('The template could not load. Please refresh to try again.');
+});

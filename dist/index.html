@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Edit and export Enigma People Spotlight social templates.">
+  <title>Enigma Social Studio</title>
+  <link rel="stylesheet" href="./studio.css">
+  <script type="module" src="./studio.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="wordmark">Enigma</span><span class="brand-divider"></span><span class="product">Social Studio</span></div>
+    <div class="top-actions">
+      <button type="button" class="button quiet" id="browse"><span class="grid-icon" aria-hidden="true"></span>Templates</button>
+      <button type="button" class="button primary" id="download" disabled>Download PNG</button>
+    </div>
+  </header>
+  <main class="workspace">
+    <aside class="editor" aria-labelledby="editor-title">
+      <div class="editor-header">
+        <div class="category" id="category">People Spotlight</div>
+        <h1 id="editor-title">Full-bleed</h1>
+      </div>
+      <form id="fields" autocomplete="off"></form>
+      <div class="editor-footer">
+        <span id="save-state" aria-live="polite">Saved on this device</span>
+        <button class="text-button" id="reset" type="button" disabled>Reset edits</button>
+      </div>
+    </aside>
+    <section class="preview" aria-labelledby="preview-title">
+      <div class="preview-bar">
+        <h2 id="preview-title">Preview</h2>
+        <span class="preview-size">1080 × 1350 px</span>
+      </div>
+      <div class="stage">
+        <div class="artboard" id="artboard" aria-busy="true">
+          <canvas id="preview-canvas" width="1080" height="1350" role="img" aria-label="People Spotlight artwork"></canvas>
+        </div>
+      </div>
+    </section>
+  </main>
+  <dialog class="picker" id="picker" aria-labelledby="picker-title">
+    <header class="picker-header">
+      <h2 id="picker-title">Choose a template</h2>
+      <button class="button quiet close-button" id="close-picker" type="button" aria-label="Close template picker">×</button>
+    </header>
+    <section class="picker-category" aria-labelledby="picker-category-title">
+      <h3 id="picker-category-title">People Spotlight</h3>
+      <div id="template-options" class="template-grid"></div>
+    </section>
+  </dialog>
+  <div id="feedback" class="feedback" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
