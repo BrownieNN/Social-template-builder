@@ -20,7 +20,7 @@ export const templates = [
   {
     id: 'pink-parade', figmaId: '5:17', category: 'People Spotlight', title: 'Pink Parade', textRight: 954,
     background: '#ff98ec',
-    photo: { id: '5:19', editable: false, x: 52, y: 50, w: 977, h: 1249, crop: [.667938292, .949474990, .151565239, .045136929] },
+    photo: { id: '5:19', editable: true, x: 52, y: 50, w: 977, h: 1249, crop: [.667938292, .949474990, .151565239, .045136929] },
     name: { id: '5:20', value: 'Jonathan\nMorrell', x: 127, height: 194, badgeGap: 50, size: 120, leading: 110, tracking: -.1, color: '#f9f6e3' },
     role: { id: '5:23', value: 'SENIOR BRAND DESIGNER', x: 125, y: 1165, h: 62, left: 33.5, right: 29.5, color: '#ffffff' },
     parade: { src: 'parade-red.svg', x: -1350.969482, y: -163.195526, w: 2940.289063, h: 1609.422363 },
