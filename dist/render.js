@@ -1,6 +1,7 @@
 import { width, height } from './templates.js';
 
 export function defaultDraft(template) {
+  if (template.layers) return Object.fromEntries(template.layers.filter(layer => layer.editable).map(layer => [layer.key, layer.value]));
   return { name: template.name.value, role: template.role.value, photo: null, x: .5, y: .5, zoom: 1 };
 }
 
@@ -25,6 +26,10 @@ export function render(canvas, template, draft, originals, replacement = null) {
   if (template.background) {
     ctx.fillStyle = template.background;
     ctx.fillRect(0, 0, width, height);
+  }
+  if (template.layers) {
+    drawLayers(ctx, template.layers, draft, originals);
+    return;
   }
   const parade = template.parade;
   const drawParade = () => ctx.drawImage(originals[parade.src], parade.x, parade.y, parade.w, parade.h);
@@ -141,4 +146,101 @@ function drawRole(ctx, spec, value, right) {
     ctx.fillText(line, x, baseline);
   });
   return badgeTop;
+}
+
+function drawLayers(ctx, layers, draft, originals) {
+  for (const layer of layers) {
+    const { x, y, w, h, kind } = layer;
+    if (kind === 'vector') {
+      ctx.drawImage(originals[layer.src], x, y, w, h);
+    } else if (kind === 'rect') {
+      ctx.fillStyle = layer.color;
+      ctx.fillRect(x, y, w, h);
+    } else {
+      const value = (draft[layer.key] ?? layer.value).trim();
+      if (kind === 'badge') drawHiringBadge(ctx, layer, value);
+      else if (value) drawHiringText(ctx, layer, value);
+    }
+  }
+}
+
+function drawHiringBadge(ctx, layer, value) {
+  font(ctx, layer.font, layer.size);
+  const lines = roleLines(ctx, value, layer.maxWidth - 2 * layer.padding);
+  const labelWidth = Math.max(...lines.map(line => textWidth(ctx, line)));
+  const w = value === layer.value ? layer.w : Math.round(labelWidth + 2 * layer.padding);
+  const leading = layer.size * 1.22;
+  const h = layer.h + (lines.length - 1) * leading;
+  let x = layer.x;
+  if (layer.anchor === 'right') x += layer.w - w;
+  if (layer.anchor === 'center') x += (layer.w - w) / 2;
+
+  ctx.beginPath();
+  const inset = layer.stroke ? 1 : 0;
+  ctx.roundRect(x + inset, layer.y + inset, w - 2 * inset, h - 2 * inset, layer.h / 2 - inset);
+  if (layer.fill) {
+    ctx.fillStyle = layer.fill;
+    ctx.fill();
+  }
+  if (layer.stroke) {
+    ctx.strokeStyle = layer.stroke;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  ctx.fillStyle = layer.color;
+  lines.forEach((line, index) => {
+    const lineX = lines.length === 1 ? x + layer.padding : x + (w - ctx.measureText(line).width) / 2;
+    ctx.fillText(line, lineX, layer.y + layer.h / 2 + layer.size * .35 + index * leading);
+  });
+}
+
+function drawHiringText(ctx, layer, value) {
+  const { x, y, w, size, tracking } = layer;
+  const align = layer.align.toLowerCase();
+  const origin = align === 'center' ? x + w / 2 : align === 'right' ? x + w : x;
+  const available = layer.maxWidth ?? (align === 'center' ?
+    2 * Math.min(origin - 49, 1031 - origin) : (layer.right ?? 1031) - x);
+  const sourceLeading = layer.leading ?? size * 1.05;
+  const original = value === layer.value;
+  const paragraphs = value.split('\n');
+  let letters = size;
+  let layout;
+
+  function fitAt(fontSize) {
+    const scale = fontSize / size;
+    const leading = sourceLeading * scale;
+    const lines = paragraphs.flatMap((paragraph, index) => {
+      const family = layer.italicLast && paragraphs.length > 1 && index === paragraphs.length - 1 ?
+        'EnigmaItalic' : layer.font;
+      font(ctx, family, fontSize, tracking * scale);
+      const wrapped = layer.flow && !original ? roleLines(ctx, paragraph, available) : [paragraph];
+      return wrapped.map(text => {
+        const m = ctx.measureText(text);
+        return { text, family, width: textWidth(ctx, text), descent: m.actualBoundingBoxDescent };
+      });
+    });
+    const bottom = y + .7 * fontSize + (lines.length - 1) * leading + Math.max(0, lines.at(-1).descent);
+    return { lines, leading, fits: lines.every(line => line.width <= available + .05) &&
+      bottom <= (layer.bottom ?? height) };
+  }
+
+  layout = fitAt(size);
+  if (!original && !layout.fits) {
+    let low = 0;
+    let high = size;
+    for (let i = 0; i < 18; i++) {
+      const mid = (low + high) / 2;
+      if (fitAt(mid).fits) low = mid;
+      else high = mid;
+    }
+    letters = low;
+    layout = fitAt(letters);
+  }
+
+  ctx.fillStyle = layer.color;
+  layout.lines.forEach((line, index) => {
+    font(ctx, line.family, letters, tracking * letters / size);
+    ctx.textAlign = align;
+    ctx.fillText(line.text, origin, y + .7 * letters + index * layout.leading);
+  });
 }

@@ -1,3 +1,4 @@
+import { hiringTemplates } from "./hiring.js";
 export const width = 1080;
 export const height = 1350;
 
@@ -26,3 +27,5 @@ export const templates = [
     parade: { src: 'parade-red.svg', x: -1350.969482, y: -163.195526, w: 2940.289063, h: 1609.422363 },
   },
 ];
+
+templates.push(...hiringTemplates);

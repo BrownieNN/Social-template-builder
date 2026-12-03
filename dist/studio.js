@@ -75,13 +75,14 @@ function persist(id = template.id, value = draft) {
 }
 
 function hasEdits() {
-  return draft.name !== template.name.value || draft.role !== template.role.value || !!draft.photo;
+  return Object.entries(defaultDraft(template)).some(([key, value]) => draft[key] !== value);
 }
 
 function repaint() {
   if (!assetsReady) return;
   render(canvas, template, draft, originals, currentImage);
-  canvas.setAttribute('aria-label', `${template.category}, ${template.title}. ${draft.name.replaceAll('\n', ' ')}. ${draft.role}.`);
+  const copy = template.layers ? Object.values(draft).join('. ') : [draft.name, draft.role].join('. ');
+  canvas.setAttribute('aria-label', `${template.category}, ${template.title}. ${copy}`);
   artboard.classList.toggle('crop-ready', !!currentImage);
   el('reset').disabled = !hasEdits();
 }
@@ -100,6 +101,25 @@ function update(changes, immediate = false) {
 function buildFields() {
   el('category').textContent = template.category;
   el('editor-title').textContent = template.title;
+  if (template.layers) {
+    fields.replaceChildren();
+    for (const layer of template.layers.filter(layer => layer.editable)) {
+      const field = document.createElement('label');
+      field.className = 'field';
+      const title = document.createElement('span');
+      title.className = 'field-label';
+      title.textContent = layer.label;
+      const multiline = layer.flow || layer.multiline;
+      const input = document.createElement(multiline ? 'textarea' : 'input');
+      input.value = draft[layer.key];
+      input.maxLength = layer.flow ? 1800 : 120;
+      if (multiline) input.rows = layer.flow ? 9 : 2;
+      input.addEventListener('input', () => update({ [layer.key]: input.value }));
+      field.append(title, input);
+      fields.append(field);
+    }
+    return;
+  }
   fields.innerHTML = `
     <div class="field"><label for="name-field" class="field-label">Name</label>
       <textarea id="name-field" rows="2" maxlength="120" aria-describedby="name-hint" spellcheck="false"></textarea>
@@ -221,7 +241,7 @@ async function selectTemplate(next) {
   try { localStorage.setItem('enigma-active-template', template.id); } catch {}
   buildFields();
   repaint();
-  for (const option of options.children) option.setAttribute('aria-pressed', option.dataset.template === template.id);
+  for (const option of options.querySelectorAll('.template-option')) option.setAttribute('aria-pressed', option.dataset.template === template.id);
 }
 
 function canvasPoint(event) {
@@ -269,8 +289,9 @@ el('reset').onclick = () => {
   buildFields();
 };
 el('download').onclick = () => {
-  const slug = draft.name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  const name = ['people-spotlight', slug, template.id].filter(Boolean).join('-');
+  const slug = (draft.name ?? '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const category = template.layers ? 'were-hiring' : 'people-spotlight';
+  const name = [category, slug, template.id].filter(Boolean).join('-');
   canvas.toBlob(blob => {
     if (!blob) return showFeedback('The PNG could not be exported. Try again.');
     const link = document.createElement('a');
@@ -285,16 +306,29 @@ async function init() {
   let last;
   try { last = localStorage.getItem('enigma-active-template'); } catch {}
   const initial = templates.find(item => item.id === last) || templates[0];
-  const assets = ['portrait.png', ...templates.map(item => item.parade.src)];
+  const assets = new Set(['portrait.png', ...templates.flatMap(item =>
+    item.layers ? item.layers.filter(layer => layer.src).map(layer => layer.src) : [item.parade.src])]);
   const [images] = await Promise.all([
-    Promise.all(assets.map(async asset => [asset === 'portrait.png' ? 'portrait' : asset, await loadImage('./assets/' + asset)])),
-    Promise.all([document.fonts.load('120px Enigma'), document.fonts.load('21px Favorit')]),
+    Promise.all([...assets].map(async asset => [asset === 'portrait.png' ? 'portrait' : asset, await loadImage('./assets/' + asset)])),
+    Promise.all([document.fonts.load('120px Enigma'), document.fonts.load('21px Favorit'), document.fonts.load('80px EnigmaItalic')]),
   ]);
   originals = Object.fromEntries(images);
   assetsReady = true;
   await selectTemplate(initial);
 
+  const groups = new Map();
   for (const item of templates) {
+    if (!groups.has(item.category)) {
+      const section = document.createElement('section');
+      section.className = 'picker-category';
+      const title = document.createElement('h3');
+      title.textContent = item.category;
+      const grid = document.createElement('div');
+      grid.className = 'template-grid';
+      section.append(title, grid);
+      options.append(section);
+      groups.set(item.category, grid);
+    }
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'template-option';
@@ -313,7 +347,7 @@ async function init() {
       await selectTemplate(item);
       picker.close();
     };
-    options.append(button);
+    groups.get(item.category).append(button);
   }
   artboard.setAttribute('aria-busy', 'false');
   el('download').disabled = false;

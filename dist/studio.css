@@ -80,3 +80,6 @@ canvas{display:block;width:100%;height:auto}
 }
 [hidden]{display:none!important}
 .artboard.crop-ready canvas{touch-action:none}
+
+@font-face{font-family:EnigmaItalic;src:url('./assets/enigma-italic.woff2') format('woff2');font-display:swap}
+.picker-category+.picker-category{border-top:1px solid var(--line)}
