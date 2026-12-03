@@ -50,36 +50,44 @@ export const hiringTemplates = [
         "align": "CENTER"
       },
       {
-        "kind": "text",
-        "x": 188.25,
-        "y": 555.2,
-        "w": 722,
-        "h": 132,
-        "key": "8:8",
-        "label": "Job title · line 1",
-        "value": "Design",
-        "size": 189,
-        "font": "Enigma",
-        "color": "#f9f6e3",
+        "kind": "title",
+        "key": "job-title",
+        "label": "Job title",
+        "value": "Design\nDirector",
         "editable": true,
-        "tracking": 0.7,
-        "align": "CENTER"
-      },
-      {
-        "kind": "text",
-        "x": 109.25,
-        "y": 735.2,
-        "w": 844,
-        "h": 132,
-        "key": "8:9",
-        "label": "Job title · line 2",
-        "value": "Director",
-        "size": 189,
-        "font": "Enigma",
-        "color": "#f9f6e3",
-        "editable": true,
-        "tracking": 0.75,
-        "align": "CENTER"
+        "multiline": true,
+        "lines": [
+          {
+            "kind": "text",
+            "x": 188.25,
+            "y": 555.2,
+            "w": 722,
+            "h": 132,
+            "key": "8:8",
+            "label": "Job title · line 1",
+            "value": "Design",
+            "size": 189,
+            "font": "Enigma",
+            "color": "#f9f6e3",
+            "tracking": 0.7,
+            "align": "CENTER"
+          },
+          {
+            "kind": "text",
+            "x": 109.25,
+            "y": 735.2,
+            "w": 844,
+            "h": 132,
+            "key": "8:9",
+            "label": "Job title · line 2",
+            "value": "Director",
+            "size": 189,
+            "font": "Enigma",
+            "color": "#f9f6e3",
+            "tracking": 0.75,
+            "align": "CENTER"
+          }
+        ]
       },
       {
         "kind": "text",

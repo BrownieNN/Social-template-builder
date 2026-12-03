@@ -112,10 +112,20 @@ function buildFields() {
       const multiline = layer.flow || layer.multiline;
       const input = document.createElement(multiline ? 'textarea' : 'input');
       input.value = draft[layer.key];
-      input.maxLength = layer.flow ? 1800 : 120;
+      input.maxLength = layer.flow ? 1800 : layer.kind === 'title' ? 241 : 120;
       if (multiline) input.rows = layer.flow ? 9 : 2;
       input.addEventListener('input', () => update({ [layer.key]: input.value }));
       field.append(title, input);
+      if (layer.kind === 'title') {
+        const hint = document.createElement('span');
+        hint.className = 'hint';
+        hint.id = 'job-title-hint';
+        hint.textContent = 'Use a line break for a two-line title.';
+        input.setAttribute('aria-describedby', hint.id);
+        title.id = 'job-title-label';
+        input.setAttribute('aria-labelledby', title.id);
+        field.append(hint);
+      }
       fields.append(field);
     }
     return;
@@ -225,7 +235,15 @@ async function selectTemplate(next) {
   if (!drafts.has(next.id)) {
     const previous = await loadDraft(next.id).catch(() => null);
     if (request !== selection) return;
-    drafts.set(next.id, { ...defaultDraft(next), ...previous });
+    const record = { ...defaultDraft(next), ...previous };
+    const title = next.layers?.find(layer => layer.kind === 'title');
+    if (title && previous) {
+      if (!(title.key in previous) && title.lines.some(line => line.key in previous)) {
+        record[title.key] = title.lines.map(line => previous[line.key] ?? line.value).join('\n');
+      }
+      for (const line of title.lines) delete record[line.key];
+    }
+    drafts.set(next.id, record);
   }
   if (request !== selection) return;
   const nextDraft = drafts.get(next.id);

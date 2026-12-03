@@ -159,7 +159,12 @@ function drawLayers(ctx, layers, draft, originals) {
     } else {
       const value = (draft[layer.key] ?? layer.value).trim();
       if (kind === 'badge') drawHiringBadge(ctx, layer, value);
-      else if (value) drawHiringText(ctx, layer, value);
+      else if (kind === 'title') {
+        const [first, ...rest] = (draft[layer.key] ?? layer.value).split('\n');
+        [first, rest.join(' ')].forEach((line, index) => {
+          if (line.trim()) drawHiringText(ctx, layer.lines[index], line.trim());
+        });
+      } else if (value) drawHiringText(ctx, layer, value);
     }
   }
 }
