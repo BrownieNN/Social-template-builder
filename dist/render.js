@@ -217,11 +217,12 @@ function drawHiringText(ctx, layer, value) {
     const lines = paragraphs.flatMap((paragraph, index) => {
       const family = layer.italicLast && paragraphs.length > 1 && index === paragraphs.length - 1 ?
         'EnigmaItalic' : layer.font;
-      font(ctx, family, fontSize, tracking * scale);
+      const spacing = family === "EnigmaItalic" ? layer.italicTracking ?? tracking : tracking;
+      font(ctx, family, fontSize, spacing * scale);
       const wrapped = layer.flow && !original ? roleLines(ctx, paragraph, available) : [paragraph];
       return wrapped.map(text => {
         const m = ctx.measureText(text);
-        return { text, family, width: textWidth(ctx, text), descent: m.actualBoundingBoxDescent };
+        return { text, family, spacing, width: textWidth(ctx, text), descent: m.actualBoundingBoxDescent };
       });
     });
     const bottom = y + .7 * fontSize + (lines.length - 1) * leading + Math.max(0, lines.at(-1).descent);
@@ -244,7 +245,7 @@ function drawHiringText(ctx, layer, value) {
 
   ctx.fillStyle = layer.color;
   layout.lines.forEach((line, index) => {
-    font(ctx, line.family, letters, tracking * letters / size);
+    font(ctx, line.family, letters, line.spacing * letters / size);
     ctx.textAlign = align;
     ctx.fillText(line.text, origin, y + .7 * letters + index * layout.leading);
   });

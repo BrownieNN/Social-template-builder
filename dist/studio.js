@@ -308,7 +308,7 @@ el('reset').onclick = () => {
 };
 el('download').onclick = () => {
   const slug = (draft.name ?? '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  const category = template.layers ? 'were-hiring' : 'people-spotlight';
+  const category = template.category.toLowerCase().replaceAll('’', '').replaceAll(' ', '-');
   const name = [category, slug, template.id].filter(Boolean).join('-');
   canvas.toBlob(blob => {
     if (!blob) return showFeedback('The PNG could not be exported. Try again.');

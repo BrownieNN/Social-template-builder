@@ -1,3 +1,4 @@
+import { textOnlyTemplates } from "./text-only.js";
 import { hiringTemplates } from "./hiring.js";
 export const width = 1080;
 export const height = 1350;
@@ -28,4 +29,4 @@ export const templates = [
   },
 ];
 
-templates.push(...hiringTemplates);
+templates.push(...hiringTemplates, ...textOnlyTemplates);
