@@ -1,8 +1,13 @@
 import { width, height } from './templates.js';
 
 export function defaultDraft(template) {
-  if (template.layers) return Object.fromEntries(template.layers.filter(layer => layer.editable).map(layer => [layer.key, layer.value]));
-  return { name: template.name.value, role: template.role.value, photo: null, x: .5, y: .5, zoom: 1 };
+  const crop = { photo: null, x: .5, y: .5, zoom: 1 };
+  if (template.layers) {
+    const fields = Object.fromEntries(template.layers.filter(layer => layer.editable && layer.key)
+      .map(layer => [layer.key, layer.value]));
+    return template.photo ? { ...fields, ...crop } : fields;
+  }
+  return { name: template.name.value, role: template.role.value, ...crop };
 }
 
 export function loadImage(source) {
@@ -28,7 +33,7 @@ export function render(canvas, template, draft, originals, replacement = null) {
     ctx.fillRect(0, 0, width, height);
   }
   if (template.layers) {
-    drawLayers(ctx, template.layers, draft, originals);
+    drawLayers(ctx, template.layers, draft, originals, replacement);
     return;
   }
   const parade = template.parade;
@@ -148,23 +153,36 @@ function drawRole(ctx, spec, value, right) {
   return badgeTop;
 }
 
-function drawLayers(ctx, layers, draft, originals) {
+function drawLayers(ctx, layers, draft, originals, replacement) {
   for (const layer of layers) {
     const { x, y, w, h, kind } = layer;
     if (kind === 'vector') {
       ctx.drawImage(originals[layer.src], x, y, w, h);
+    } else if (kind === 'photo') {
+      drawPhoto(ctx, layer, draft, originals.portrait, replacement);
     } else if (kind === 'rect') {
       ctx.fillStyle = layer.color;
       ctx.fillRect(x, y, w, h);
     } else {
-      const value = (draft[layer.key] ?? layer.value).trim();
+      const copy = (draft[layer.key] ?? layer.value).trim();
+      const value = layer.uppercase ? copy.toUpperCase() : copy;
       if (kind === 'badge') drawHiringBadge(ctx, layer, value);
       else if (kind === 'title') {
         const [first, ...rest] = (draft[layer.key] ?? layer.value).split('\n');
         [first, rest.join(' ')].forEach((line, index) => {
           if (line.trim()) drawHiringText(ctx, layer.lines[index], line.trim());
         });
-      } else if (value) drawHiringText(ctx, layer, value);
+      } else if (value) {
+        if (layer.rotation) {
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(-layer.rotation * Math.PI / 180);
+          drawHiringText(ctx, { ...layer, x: 0, y: 0 }, value);
+          ctx.restore();
+        } else {
+          drawHiringText(ctx, layer, value);
+        }
+      }
     }
   }
 }

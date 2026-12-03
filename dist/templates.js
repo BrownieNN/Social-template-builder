@@ -1,3 +1,4 @@
+import { awardsTemplates } from "./awards.js";
 import { textOnlyTemplates } from "./text-only.js";
 import { hiringTemplates } from "./hiring.js";
 export const width = 1080;
@@ -29,4 +30,4 @@ export const templates = [
   },
 ];
 
-templates.push(...hiringTemplates, ...textOnlyTemplates);
+templates.push(...hiringTemplates, ...textOnlyTemplates, ...awardsTemplates);

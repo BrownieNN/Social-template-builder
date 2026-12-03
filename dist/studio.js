@@ -81,7 +81,7 @@ function hasEdits() {
 function repaint() {
   if (!assetsReady) return;
   render(canvas, template, draft, originals, currentImage);
-  const copy = template.layers ? Object.values(draft).join('. ') : [draft.name, draft.role].join('. ');
+  const copy = template.layers ? Object.values(draft).filter(value => typeof value === 'string').join('. ') : [draft.name, draft.role].join('. ');
   canvas.setAttribute('aria-label', `${template.category}, ${template.title}. ${copy}`);
   artboard.classList.toggle('crop-ready', !!currentImage);
   el('reset').disabled = !hasEdits();
@@ -103,7 +103,10 @@ function buildFields() {
   el('editor-title').textContent = template.title;
   if (template.layers) {
     fields.replaceChildren();
-    for (const layer of template.layers.filter(layer => layer.editable)) {
+    const fieldKeys = new Set();
+    for (const layer of template.layers) {
+      if (!layer.editable || !layer.key || fieldKeys.has(layer.key)) continue;
+      fieldKeys.add(layer.key);
       const field = document.createElement('label');
       field.className = 'field';
       const title = document.createElement('span');
@@ -128,21 +131,21 @@ function buildFields() {
       }
       fields.append(field);
     }
-    return;
+  } else {
+    fields.innerHTML = `
+      <div class="field"><label for="name-field" class="field-label">Name</label>
+        <textarea id="name-field" rows="2" maxlength="120" aria-describedby="name-hint" spellcheck="false"></textarea>
+        <span id="name-hint" class="hint">Use a line break for a two-line name.</span>
+      </div>
+      <label class="field"><span class="field-label">Role</span>
+        <input id="role-field" type="text" maxlength="110" spellcheck="false">
+      </label>`;
+    el('name-field').value = draft.name;
+    el('role-field').value = draft.role;
+    el('name-field').addEventListener('input', event => update({ name: event.target.value }));
+    el('role-field').addEventListener('input', event => update({ role: event.target.value }));
   }
-  fields.innerHTML = `
-    <div class="field"><label for="name-field" class="field-label">Name</label>
-      <textarea id="name-field" rows="2" maxlength="120" aria-describedby="name-hint" spellcheck="false"></textarea>
-      <span id="name-hint" class="hint">Use a line break for a two-line name.</span>
-    </div>
-    <label class="field"><span class="field-label">Role</span>
-      <input id="role-field" type="text" maxlength="110" spellcheck="false">
-    </label>`;
-  el('name-field').value = draft.name;
-  el('role-field').value = draft.role;
-  el('name-field').addEventListener('input', event => update({ name: event.target.value }));
-  el('role-field').addEventListener('input', event => update({ role: event.target.value }));
-  if (!template.photo.editable) return;
+  if (!template.photo?.editable) return;
 
   const portrait = document.createElement('section');
   portrait.className = 'field portrait';
