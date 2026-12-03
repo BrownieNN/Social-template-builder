@@ -127,7 +127,7 @@ function buildFields() {
         const hint = document.createElement('span');
         hint.className = 'hint';
         hint.id = 'job-title-hint';
-        hint.textContent = 'Use a line break for a two-line title.';
+        hint.textContent = 'Use a line break to split the two lines.';
         input.setAttribute('aria-describedby', hint.id);
         title.id = 'job-title-label';
         input.setAttribute('aria-labelledby', title.id);
@@ -238,7 +238,8 @@ async function selectTemplate(next) {
   if (saveTimer) {
     clearTimeout(saveTimer);
     saveTimer = undefined;
-    if (drafts.has(recordKey(template))) void persist();
+    if (drafts.has(recordKey(template))) await persist();
+    if (request !== selection) return;
   }
   const key = recordKey(next);
   if (!drafts.has(key)) {
