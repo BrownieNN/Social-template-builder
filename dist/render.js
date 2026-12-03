@@ -305,6 +305,9 @@ function drawFixedCampaignCopy(ctx, layer, value) {
   const visible = lines.slice(0, maxLines);
   const first = Math.min(y + .7 * size, baseline - (visible.length - 1) * leading);
   ctx.fillStyle = layer.color;
-  visible.forEach((line, i) => ctx.fillText(line, x, first + i * leading));
+  const rightAligned = layer.align === 'RIGHT';
+  ctx.textAlign = rightAligned ? 'right' : 'left';
+  const anchor = rightAligned ? x + maxWidth : x;
+  visible.forEach((line, i) => ctx.fillText(line, anchor, first + i * leading));
   return lines.length > maxLines;
 }

@@ -106,7 +106,7 @@ export const workAwardsTemplates = [
         "size": 21,
         "font": "Favorit",
         "color": "#f6f2de",
-        "align": "LEFT",
+        "align": "RIGHT",
         "tracking": 0,
         "leading": 25,
         "multiline": true,
