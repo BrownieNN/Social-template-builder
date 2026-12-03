@@ -5,6 +5,7 @@ export function defaultDraft(template) {
   if (template.layers) {
     const fields = Object.fromEntries(template.layers.filter(layer => layer.editable && layer.key)
       .map(layer => [layer.key, layer.value]));
+    for (const layer of template.layers.filter(layer => layer.mediaKey)) fields[layer.mediaKey] = null;
     return template.photo ? { ...fields, ...crop } : fields;
   }
   return { name: template.name.value, role: template.role.value, ...crop };
@@ -24,7 +25,7 @@ export function coverSize(photo, image, zoom) {
   return { w: image.naturalWidth * factor, h: image.naturalHeight * factor };
 }
 
-export function render(canvas, template, draft, originals, replacement = null) {
+export function render(canvas, template, draft, originals, replacement = null, media = new Map()) {
   const ctx = canvas.getContext('2d');
   ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
   ctx.clearRect(0, 0, width, height);
@@ -33,7 +34,7 @@ export function render(canvas, template, draft, originals, replacement = null) {
     ctx.fillRect(0, 0, width, height);
   }
   if (template.layers) {
-    drawLayers(ctx, template.layers, draft, originals, replacement);
+    drawLayers(ctx, template.layers, draft, originals, replacement, media);
     return;
   }
   const parade = template.parade;
@@ -58,6 +59,9 @@ function drawPhoto(ctx, photo, draft, original, replacement) {
     ctx.fillRect(photo.x, photo.y, photo.w, photo.h);
     ctx.drawImage(replacement, photo.x + (photo.w - size.w) * draft.x,
       photo.y + (photo.h - size.h) * draft.y, size.w, size.h);
+  } else if (photo.centerCrop) {
+    const size = coverSize(photo, original, 1);
+    ctx.drawImage(original, photo.x + (photo.w - size.w) / 2, photo.y + (photo.h - size.h) / 2, size.w, size.h);
   } else {
     const [scaleX, scaleY, offsetX, offsetY] = photo.crop;
     const w = photo.w / scaleX;
@@ -65,7 +69,7 @@ function drawPhoto(ctx, photo, draft, original, replacement) {
     ctx.drawImage(original, photo.x - w * offsetX, photo.y - h * offsetY, w, h);
   }
 
-  ctx.fillStyle = 'rgba(0,0,0,.1)';
+  ctx.fillStyle = `rgba(0,0,0,${photo.overlay ?? .1})`;
   ctx.fillRect(photo.x, photo.y, photo.w, photo.h);
   ctx.restore();
 }
@@ -153,13 +157,17 @@ function drawRole(ctx, spec, value, right) {
   return badgeTop;
 }
 
-function drawLayers(ctx, layers, draft, originals, replacement) {
+function drawLayers(ctx, layers, draft, originals, replacement, media) {
   for (const layer of layers) {
     const { x, y, w, h, kind } = layer;
     if (kind === 'vector') {
       ctx.drawImage(originals[layer.src], x, y, w, h);
+    } else if (kind === 'logo') {
+      drawLogo(ctx, layer, originals[layer.src], media.get(layer.mediaKey));
     } else if (kind === 'photo') {
-      drawPhoto(ctx, layer, draft, originals.portrait, replacement);
+      const source = layer.src === 'portrait.png' || !layer.src ? originals.portrait : originals[layer.src];
+      if (layer.mediaKey) drawPhoto(ctx, layer, draft[layer.mediaKey], source, (draft[layer.mediaKey] && media.get(layer.mediaKey)));
+      else drawPhoto(ctx, layer, draft, source, replacement);
     } else if (kind === 'rect') {
       ctx.fillStyle = layer.color;
       ctx.fillRect(x, y, w, h);
@@ -267,4 +275,18 @@ function drawHiringText(ctx, layer, value) {
     ctx.textAlign = align;
     ctx.fillText(line.text, origin, y + .7 * letters + index * layout.leading);
   });
+}
+
+
+function drawLogo(ctx, layer, original, replacement) {
+  const { x, y, w, h } = layer;
+  if (!replacement) {
+    ctx.drawImage(original, x, y, w, h);
+    return;
+  }
+  const scale = Math.min(layer.maxW / replacement.naturalWidth, layer.maxH / replacement.naturalHeight);
+  const width = replacement.naturalWidth * scale;
+  const height = replacement.naturalHeight * scale;
+  const top = layer.anchor === 'bottom-right' ? y + h - height : y;
+  ctx.drawImage(replacement, x + w - width, top, width, height);
 }

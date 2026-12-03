@@ -19,6 +19,9 @@ let feedbackTimer;
 let assetsReady = false;
 const drafts = new Map();
 const adjusted = new Map();
+const media = new Map();
+const cropControls = new Map();
+const recordKey = item => item.draftKey ?? item.id;
 const bytesToMB = 1024 * 1024;
 let database;
 
@@ -67,7 +70,7 @@ function persist(id = template.id, value = draft) {
   saveTimer = undefined;
   const record = { ...value };
   if (id === template.id) el('save-state').textContent = 'Saving…';
-  return saveDraft(id, record).then(() => {
+  return saveDraft(recordKey(template), record).then(() => {
     if (id === template.id) el('save-state').textContent = 'Saved on this device';
   }).catch(() => {
     if (id === template.id) el('save-state').textContent = 'Draft open in this tab';
@@ -80,10 +83,10 @@ function hasEdits() {
 
 function repaint() {
   if (!assetsReady) return;
-  render(canvas, template, draft, originals, currentImage);
+  render(canvas, template, draft, originals, currentImage, media);
   const copy = template.layers ? Object.values(draft).filter(value => typeof value === 'string').join('. ') : [draft.name, draft.role].join('. ');
   canvas.setAttribute('aria-label', `${template.category}, ${template.title}. ${copy}`);
-  artboard.classList.toggle('crop-ready', !!currentImage);
+  artboard.classList.toggle('crop-ready', !!currentImage || template.layers?.some(layer => layer.kind === 'photo' && draft[layer.mediaKey]));
   el('reset').disabled = !hasEdits();
 }
 
@@ -99,6 +102,7 @@ function update(changes, immediate = false) {
 }
 
 function buildFields() {
+  cropControls.clear();
   el('category').textContent = template.category;
   el('editor-title').textContent = template.title;
   if (template.layers) {
@@ -131,6 +135,7 @@ function buildFields() {
       }
       fields.append(field);
     }
+    for (const layer of template.layers.filter(layer => layer.mediaKey)) buildMediaField(layer);
   } else {
     fields.innerHTML = `
       <div class="field"><label for="name-field" class="field-label">Name</label>
@@ -233,10 +238,11 @@ async function selectTemplate(next) {
   if (saveTimer) {
     clearTimeout(saveTimer);
     saveTimer = undefined;
-    if (drafts.has(template.id)) void persist();
+    if (drafts.has(recordKey(template))) void persist();
   }
-  if (!drafts.has(next.id)) {
-    const previous = await loadDraft(next.id).catch(() => null);
+  const key = recordKey(next);
+  if (!drafts.has(key)) {
+    const previous = await loadDraft(key).catch(() => null);
     if (request !== selection) return;
     const record = { ...defaultDraft(next), ...previous };
     const title = next.layers?.find(layer => layer.kind === 'title');
@@ -246,10 +252,22 @@ async function selectTemplate(next) {
       }
       for (const line of title.lines) delete record[line.key];
     }
-    drafts.set(next.id, record);
+    drafts.set(key, record);
   }
   if (request !== selection) return;
-  const nextDraft = drafts.get(next.id);
+  const nextDraft = drafts.get(key);
+  for (const [field, value] of Object.entries(defaultDraft(next))) {
+    if (!(field in nextDraft)) nextDraft[field] = value;
+  }
+  const files = (next.layers ?? []).filter(layer => layer.mediaKey && nextDraft[layer.mediaKey]?.blob);
+  const decoded = await Promise.all(files.map(async layer =>
+    [layer.mediaKey, await imageFromBlob(nextDraft[layer.mediaKey].blob).catch(() => null)]));
+  if (request !== selection) return;
+  media.clear();
+  for (const [field, image] of decoded) {
+    if (image) media.set(field, image);
+    else nextDraft[field] = null;
+  }
   if (nextDraft.photo && !adjusted.has(next.id)) {
     const image = await imageFromBlob(nextDraft.photo).catch(() => null);
     if (request !== selection) return;
@@ -273,23 +291,36 @@ function canvasPoint(event) {
 
 const clamp = value => Math.max(0, Math.min(1, value));
 canvas.addEventListener('pointerdown', event => {
-  if (!currentImage || !event.isPrimary || event.button !== 0) return;
-  const photo = template.photo;
+  if (!event.isPrimary || event.button !== 0) return;
   const point = canvasPoint(event);
-  if (point.x < photo.x || point.x > photo.x + photo.w || point.y < photo.y || point.y > photo.y + photo.h) return;
-  const size = coverSize(photo, currentImage, draft.zoom);
-  drag = { ...point, left: draft.x, top: draft.y, dx: size.w - photo.w, dy: size.h - photo.h };
+  const contains = photo => point.x >= photo.x && point.x <= photo.x + photo.w &&
+    point.y >= photo.y && point.y <= photo.y + photo.h;
+  const layer = template.layers?.find(layer => layer.mediaKey && layer.kind === 'photo' &&
+    media.has(layer.mediaKey) && contains(layer));
+  const key = layer?.mediaKey;
+  const photo = layer ?? template.photo;
+  const image = key ? media.get(key) : currentImage;
+  if (!image || !photo || !contains(photo)) return;
+  const crop = key ? draft[key] : draft;
+  const size = coverSize(photo, image, crop.zoom);
+  drag = { ...point, key, left: crop.x, top: crop.y, dx: size.w - photo.w, dy: size.h - photo.h };
   canvas.setPointerCapture(event.pointerId);
   artboard.classList.add('dragging');
 });
 canvas.addEventListener('pointermove', event => {
   if (!drag || !canvas.hasPointerCapture(event.pointerId)) return;
   const point = canvasPoint(event);
-  update({
+  const crop = {
     x: drag.dx > .01 ? clamp(drag.left - (point.x - drag.x) / drag.dx) : drag.left,
     y: drag.dy > .01 ? clamp(drag.top - (point.y - drag.y) / drag.dy) : drag.top,
-  });
-  refreshCropControls();
+  };
+  if (drag.key) {
+    update({ [drag.key]: { ...draft[drag.key], ...crop } });
+    cropControls.get(drag.key)?.();
+  } else {
+    update(crop);
+    refreshCropControls();
+  }
 });
 canvas.addEventListener('lostpointercapture', () => {
   if (!drag) return;
@@ -306,12 +337,13 @@ el('reset').onclick = () => {
   photoOperation++;
   adjusted.delete(template.id);
   currentImage = null;
+  media.clear();
   update(defaultDraft(template), true);
   buildFields();
 };
 el('download').onclick = () => {
   const slug = (draft.name ?? '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  const category = template.category.toLowerCase().replaceAll('’', '').replaceAll(' ', '-');
+  const category = template.category.toLowerCase().replaceAll('’', '').replace(/[^a-z0-9]+/g, '-');
   const name = [category, slug, template.id].filter(Boolean).join('-');
   canvas.toBlob(blob => {
     if (!blob) return showFeedback('The PNG could not be exported. Try again.');
@@ -378,3 +410,68 @@ init().catch(() => {
   artboard.setAttribute('aria-busy', 'false');
   showFeedback('The template could not load. Please refresh to try again.');
 });
+
+function buildMediaField(layer) {
+  const key = layer.mediaKey;
+  const isLogo = layer.kind === 'logo';
+  const panel = document.createElement('section');
+  panel.className = 'field portrait';
+  panel.innerHTML = `
+    <div class="portrait-head"><span class="field-label"></span>
+      <button type="button" class="button quiet">Replace ${isLogo ? 'logo' : 'photo'}</button></div>
+    <input type="file" accept="image/*,.svg" hidden>
+    <p class="hint media-hint"></p>
+    <div class="portrait-controls">
+      ${isLogo ? '' : `<label class="adjust-row">Horizontal<input type="range" min="0" max="100" step="1" data-crop="x"></label>
+      <label class="adjust-row">Vertical<input type="range" min="0" max="100" step="1" data-crop="y"></label>
+      <label class="adjust-row">Zoom<input type="range" min="100" max="400" step="1" data-crop="zoom"></label>`}
+      <button type="button" class="text-button restore-media">Use original ${isLogo ? 'logo' : 'photo'}</button>
+    </div>`;
+  panel.querySelector('.field-label').textContent = layer.label;
+  panel.setAttribute('aria-label', layer.label);
+  panel.querySelector('.media-hint').textContent = isLogo ?
+    `Fits proportionally, anchored ${layer.anchor.replace('-', ' ')}.` :
+    `${layer.w} × ${layer.h} px frame. Drag the photo in the preview to position it.`;
+  const input = panel.querySelector('input[type=file]');
+  const choose = panel.querySelector('button');
+  const controls = panel.querySelector('.portrait-controls');
+  const ranges = [...controls.querySelectorAll('input')];
+  const refresh = () => {
+    controls.hidden = !draft[key];
+    if (draft[key]) ranges.forEach(range => { range.value = draft[key][range.dataset.crop] * 100; });
+  };
+  cropControls.set(key, refresh);
+  choose.setAttribute('aria-label', isLogo ? 'Replace award logo' : `Replace ${layer.label.toLowerCase()}`);
+  choose.onclick = () => input.click();
+  let revision = 0;
+  input.onchange = async () => {
+    const file = input.files[0];
+    input.value = '';
+    if (!file) return;
+    const request = ++revision;
+    const active = selection;
+    const resetVersion = photoOperation;
+    try {
+      if (file.size > 40 * bytesToMB) throw new Error('Choose an image under 40 MB.');
+      const image = await imageFromBlob(file);
+      if (request !== revision || active !== selection || resetVersion !== photoOperation) return;
+      media.set(key, image);
+      update({ [key]: { blob: file, x: .5, y: .5, zoom: 1 } }, true);
+      refresh();
+    } catch (error) {
+      if (active === selection && request === revision) showFeedback(error.message);
+    }
+  };
+  ranges.forEach(range => {
+    range.oninput = () => update({ [key]: { ...draft[key], [range.dataset.crop]: Number(range.value) / 100 } });
+  });
+  controls.querySelector('button').onclick = () => {
+    revision++;
+    media.delete(key);
+    update({ [key]: null }, true);
+    refresh();
+    choose.focus();
+  };
+  fields.append(panel);
+  refresh();
+}
