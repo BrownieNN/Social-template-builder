@@ -83,7 +83,10 @@ function hasEdits() {
 
 function repaint() {
   if (!assetsReady) return;
-  render(canvas, template, draft, originals, currentImage, media);
+  const overflow = render(canvas, template, draft, originals, currentImage, media);
+  const warning = el('campaign-overflow');
+  if (warning) warning.hidden = !overflow;
+  el('download').disabled = !!overflow;
   const copy = template.layers ? Object.values(draft).filter(value => typeof value === 'string').join('. ') : [draft.name, draft.role].join('. ');
   canvas.setAttribute('aria-label', `${template.category}, ${template.title}. ${copy}`);
   artboard.classList.toggle('crop-ready', !!currentImage || template.layers?.some(layer => layer.kind === 'photo' && draft[layer.mediaKey]));
@@ -123,6 +126,18 @@ function buildFields() {
       if (multiline) input.rows = layer.flow ? 9 : 2;
       input.addEventListener('input', () => update({ [layer.key]: input.value }));
       field.append(title, input);
+      if (layer.wrapAbove !== undefined) {
+        const warning = document.createElement('span');
+        warning.id = 'campaign-overflow';
+        warning.className = 'hint';
+        warning.setAttribute('role', 'status');
+        warning.hidden = true;
+        warning.textContent = 'Shorten the campaign copy to fit at the original type size before downloading.';
+        input.setAttribute('aria-describedby', warning.id);
+        title.id = 'campaign-copy-label';
+        input.setAttribute('aria-labelledby', title.id);
+        field.append(warning);
+      }
       if (layer.kind === 'title') {
         const hint = document.createElement('span');
         hint.className = 'hint';
@@ -404,7 +419,6 @@ async function init() {
     groups.get(item.category).append(button);
   }
   artboard.setAttribute('aria-busy', 'false');
-  el('download').disabled = false;
 }
 
 init().catch(() => {

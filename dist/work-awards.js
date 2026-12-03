@@ -90,12 +90,12 @@ export const workAwardsTemplates = [
         "tracking": -0.04,
         "leading": 77.5,
         "multiline": true,
-        "maxWidth": 535,
+        "maxWidth": 515,
         "bottom": 1091
       },
       {
         "kind": "text",
-        "x": 720.75,
+        "x": 700,
         "y": 1022.3,
         "w": 164,
         "h": 65,
@@ -110,8 +110,9 @@ export const workAwardsTemplates = [
         "tracking": 0,
         "leading": 25,
         "multiline": true,
-        "maxWidth": 196,
-        "bottom": 1091
+        "maxWidth": 220,
+        "bottom": 1091,
+        "wrapAbove": 875
       }
     ]
   },
@@ -192,7 +193,7 @@ export const workAwardsTemplates = [
       },
       {
         "kind": "text",
-        "x": 280.5,
+        "x": 299,
         "y": 1233.8,
         "w": 189,
         "h": 65,
@@ -207,8 +208,9 @@ export const workAwardsTemplates = [
         "tracking": 0,
         "leading": 25,
         "multiline": true,
-        "maxWidth": 700,
-        "bottom": 1303
+        "maxWidth": 731,
+        "bottom": 1303,
+        "wrapAbove": 1100
       }
     ]
   },
@@ -310,11 +312,11 @@ export const workAwardsTemplates = [
         "color": "#ffff75",
         "align": "LEFT",
         "tracking": -0.55,
-        "maxWidth": 488
+        "maxWidth": 465
       },
       {
         "kind": "text",
-        "x": 558.75,
+        "x": 535,
         "y": 1228.6,
         "w": 189,
         "h": 65,
@@ -329,8 +331,9 @@ export const workAwardsTemplates = [
         "tracking": 0,
         "leading": 25,
         "multiline": true,
-        "maxWidth": 236,
-        "bottom": 1303
+        "maxWidth": 250,
+        "bottom": 1303,
+        "wrapAbove": 1129
       },
       {
         "kind": "logo",

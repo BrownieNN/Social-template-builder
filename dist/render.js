@@ -34,8 +34,7 @@ export function render(canvas, template, draft, originals, replacement = null, m
     ctx.fillRect(0, 0, width, height);
   }
   if (template.layers) {
-    drawLayers(ctx, template.layers, draft, originals, replacement, media);
-    return;
+    return drawLayers(ctx, template.layers, draft, originals, replacement, media);
   }
   const parade = template.parade;
   const drawParade = () => ctx.drawImage(originals[parade.src], parade.x, parade.y, parade.w, parade.h);
@@ -158,6 +157,7 @@ function drawRole(ctx, spec, value, right) {
 }
 
 function drawLayers(ctx, layers, draft, originals, replacement, media) {
+  let overflow;
   for (const layer of layers) {
     const { x, y, w, h, kind } = layer;
     if (kind === 'vector') {
@@ -181,7 +181,9 @@ function drawLayers(ctx, layers, draft, originals, replacement, media) {
           if (line.trim()) drawHiringText(ctx, layer.lines[index], line.trim());
         });
       } else if (value) {
-        if (layer.rotation) {
+        if (layer.wrapAbove !== undefined) {
+          if (drawFixedCampaignCopy(ctx, layer, value)) overflow = layer;
+        } else if (layer.rotation) {
           ctx.save();
           ctx.translate(x, y);
           ctx.rotate(-layer.rotation * Math.PI / 180);
@@ -193,6 +195,7 @@ function drawLayers(ctx, layers, draft, originals, replacement, media) {
       }
     }
   }
+  return overflow;
 }
 
 function drawHiringBadge(ctx, layer, value) {
@@ -289,4 +292,19 @@ function drawLogo(ctx, layer, original, replacement) {
   const height = replacement.naturalHeight * scale;
   const top = layer.anchor === 'bottom-right' ? y + h - height : y;
   ctx.drawImage(replacement, x + w - width, top, width, height);
+}
+
+
+function drawFixedCampaignCopy(ctx, layer, value) {
+  const { x, y, size, font: family, tracking, maxWidth, leading, wrapAbove } = layer;
+  font(ctx, family, size, tracking);
+  const paragraphs = value.split('\n');
+  const lines = paragraphs.flatMap(paragraph => roleLines(ctx, paragraph, maxWidth));
+  const baseline = y + .7 * size + (layer.value.split('\n').length - 1) * leading;
+  const maxLines = Math.floor((baseline - .7 * size - wrapAbove) / leading) + 1;
+  const visible = lines.slice(0, maxLines);
+  const first = Math.min(y + .7 * size, baseline - (visible.length - 1) * leading);
+  ctx.fillStyle = layer.color;
+  visible.forEach((line, i) => ctx.fillText(line, x, first + i * leading));
+  return lines.length > maxLines;
 }
