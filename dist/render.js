@@ -129,12 +129,22 @@ function roleLines(ctx, role, maxWidth) {
   return lines;
 }
 
+const roleSize = 21;
+const roleLeading = 26;
+
+function roleBadgeLines(ctx, spec, value, right) {
+  font(ctx, 'Favorit', roleSize);
+  return roleLines(ctx, value.trim().toUpperCase(), right - spec.x - spec.left - spec.right);
+}
+
+function roleBadgeTop(ctx, spec, value, right) {
+  return spec.y - (roleBadgeLines(ctx, spec, value, right).length - 1) * roleLeading;
+}
+
 function drawRole(ctx, spec, value, right) {
-  const size = 21;
-  const leading = 26;
-  font(ctx, 'Favorit', size);
-  const availableWidth = right - spec.x - spec.left - spec.right;
-  const lines = roleLines(ctx, value.trim().toUpperCase(), availableWidth);
+  const size = roleSize;
+  const leading = roleLeading;
+  const lines = roleBadgeLines(ctx, spec, value, right);
   const labelWidth = Math.max(...lines.map(line => textWidth(ctx, line)));
   const badgeWidth = Math.min(right - spec.x, Math.round(labelWidth + spec.left + spec.right));
   const extraHeight = (lines.length - 1) * leading;
@@ -158,6 +168,9 @@ function drawRole(ctx, spec, value, right) {
 
 function drawLayers(ctx, layers, draft, originals, replacement, media) {
   let overflow;
+  const role = layers.find(layer => layer.kind === 'rolebadge');
+  const badgeTop = role &&
+    roleBadgeTop(ctx, role, (draft[role.key] ?? role.value).trim(), role.textRight);
   for (const layer of layers) {
     const { x, y, w, h, kind } = layer;
     if (kind === 'vector') {
@@ -175,6 +188,8 @@ function drawLayers(ctx, layers, draft, originals, replacement, media) {
       const copy = (draft[layer.key] ?? layer.value).trim();
       const value = layer.uppercase ? copy.toUpperCase() : copy;
       if (kind === 'badge') drawHiringBadge(ctx, layer, value);
+      else if (kind === 'rolebadge') drawRole(ctx, layer, copy, layer.textRight);
+      else if (kind === 'name') drawName(ctx, layer, copy, layer.textRight, badgeTop);
       else if (kind === 'title') {
         const [first, ...rest] = (draft[layer.key] ?? layer.value).split('\n');
         [first, rest.join(' ')].forEach((line, index) => {

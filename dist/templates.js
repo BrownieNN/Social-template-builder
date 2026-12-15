@@ -1,3 +1,4 @@
+import { thoughtLeadershipTemplates } from "./thought-leadership.js";
 import { agencyEventsTemplates } from "./agency-events.js";
 import { workAwardsTemplates } from "./work-awards.js";
 import { awardsTemplates } from "./awards.js";
@@ -32,4 +33,4 @@ export const templates = [
   },
 ];
 
-templates.push(...hiringTemplates, ...textOnlyTemplates, ...awardsTemplates, ...workAwardsTemplates, ...agencyEventsTemplates);
+templates.push(...hiringTemplates, ...textOnlyTemplates, ...awardsTemplates, ...workAwardsTemplates, ...agencyEventsTemplates, ...thoughtLeadershipTemplates);

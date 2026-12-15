@@ -138,6 +138,14 @@ function buildFields() {
         input.setAttribute('aria-labelledby', title.id);
         field.append(warning);
       }
+      if (layer.hint) {
+        const hint = document.createElement('span');
+        hint.className = 'hint';
+        hint.id = `${layer.key.replace(':', '-')}-hint`;
+        hint.textContent = layer.hint;
+        input.setAttribute('aria-describedby', hint.id);
+        field.append(hint);
+      }
       if (layer.kind === 'title') {
         const hint = document.createElement('span');
         hint.className = 'hint';
