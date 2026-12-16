@@ -1,7 +1,7 @@
 import { width, height } from './templates.js';
 
 export function defaultDraft(template) {
-  const crop = { photo: null, x: .5, y: .5, zoom: 1 };
+  const crop = { photo: null, x: .5, y: .5, zoom: 1, desaturate: false };
   if (template.layers) {
     const fields = Object.fromEntries(template.layers.filter(layer => layer.editable && layer.key)
       .map(layer => [layer.key, layer.value]));
@@ -51,6 +51,7 @@ function drawPhoto(ctx, photo, draft, original, replacement) {
   ctx.beginPath();
   ctx.rect(photo.x, photo.y, photo.w, photo.h);
   ctx.clip();
+  ctx.filter = draft?.desaturate ? 'grayscale(1)' : 'none';
 
   if (replacement && photo.editable) {
     const size = coverSize(photo, replacement, draft.zoom);
@@ -68,6 +69,7 @@ function drawPhoto(ctx, photo, draft, original, replacement) {
     ctx.drawImage(original, photo.x - w * offsetX, photo.y - h * offsetY, w, h);
   }
 
+  ctx.filter = 'none';
   ctx.fillStyle = `rgba(0,0,0,${photo.overlay ?? .1})`;
   ctx.fillRect(photo.x, photo.y, photo.w, photo.h);
   ctx.restore();

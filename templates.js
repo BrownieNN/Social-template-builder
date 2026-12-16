@@ -4,6 +4,7 @@ import { workAwardsTemplates } from "./work-awards.js";
 import { awardsTemplates } from "./awards.js";
 import { textOnlyTemplates } from "./text-only.js";
 import { hiringTemplates } from "./hiring.js";
+import { blankTemplates } from "./blank.js";
 export const width = 1080;
 export const height = 1350;
 
@@ -33,4 +34,4 @@ export const templates = [
   },
 ];
 
-templates.push(...hiringTemplates, ...textOnlyTemplates, ...awardsTemplates, ...workAwardsTemplates, ...agencyEventsTemplates, ...thoughtLeadershipTemplates);
+templates.push(...hiringTemplates, ...textOnlyTemplates, ...awardsTemplates, ...workAwardsTemplates, ...agencyEventsTemplates, ...thoughtLeadershipTemplates, ...blankTemplates);

@@ -12,10 +12,24 @@
   <header class="topbar">
     <div class="brand"><span class="wordmark">Enigma</span><span class="brand-divider"></span><span class="product">Social Studio</span></div>
     <div class="top-actions">
+      <label class="carousel-toggle"><input type="checkbox" id="carousel-enable">Build a carousel</label>
       <button type="button" class="button quiet" id="browse"><span class="grid-icon" aria-hidden="true"></span>Templates</button>
       <button type="button" class="button primary" id="download" disabled>Download PNG</button>
     </div>
   </header>
+  <div class="carousel-bar" id="carousel-bar" hidden aria-label="Carousel set">
+    <div class="carousel-bar-head">
+      <div class="carousel-bar-title">
+        <span class="carousel-bar-label">Carousel set</span>
+        <span class="carousel-count" id="carousel-count" aria-live="polite">0 slides</span>
+      </div>
+      <p class="carousel-hint">Tap <strong>+ Add template</strong> to drop your current design into the set — switch templates between taps to mix it up.</p>
+      <div class="carousel-bar-actions">
+        <button type="button" class="button primary" id="carousel-download" disabled>Download carousel (.zip)</button>
+      </div>
+    </div>
+    <div class="carousel-track" id="carousel-track"></div>
+  </div>
   <main class="workspace">
     <aside class="editor" aria-labelledby="editor-title">
       <div class="editor-header">

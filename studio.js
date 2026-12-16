@@ -1,5 +1,6 @@
 import { templates, width, height } from './templates.js';
 import { coverSize, defaultDraft, loadImage, render } from './render.js';
+import { createZip } from './zip.js';
 
 const el = id => document.getElementById(id);
 const canvas = el('preview-canvas');
@@ -24,17 +25,57 @@ const cropControls = new Map();
 const recordKey = item => item.draftKey ?? item.id;
 const bytesToMB = 1024 * 1024;
 let database;
+const carousel = [];
+let pendingCarouselAdd = false;
+
+function openDatabase(version) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const request = indexedDB.open('enigma-social-studio', version);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains('drafts')) db.createObjectStore('drafts');
+      if (version > 1 && !db.objectStoreNames.contains('carousel')) db.createObjectStore('carousel');
+    };
+    request.onsuccess = () => { settled = true; resolve(request.result); };
+    request.onerror = () => { settled = true; reject(request.error); };
+    request.onblocked = () => { if (!settled) { settled = true; reject(new Error('blocked')); } };
+    setTimeout(() => { if (!settled) { settled = true; reject(new Error('blocked')); } }, 1500);
+  });
+}
 
 function localDB() {
   if (!database) {
-    database = new Promise((resolve, reject) => {
-      const request = indexedDB.open('enigma-social-studio', 1);
-      request.onupgradeneeded = () => request.result.createObjectStore('drafts');
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
+    database = openDatabase(2).catch(() => {
+      showFeedback('Close other Social Studio tabs to enable carousel saving — continuing without it for now.');
+      return openDatabase(1);
     });
   }
   return database;
+}
+
+async function loadCarouselSlides() {
+  const db = await localDB();
+  if (!db.objectStoreNames.contains('carousel')) return [];
+  return new Promise((resolve, reject) => {
+    const request = db.transaction('carousel').objectStore('carousel').getAll();
+    request.onsuccess = () => resolve(request.result ?? []);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function persistCarousel() {
+  return localDB().then(db => {
+    if (!db.objectStoreNames.contains('carousel')) return;
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction('carousel', 'readwrite');
+      const store = transaction.objectStore('carousel');
+      store.clear();
+      carousel.forEach((slide, index) => store.put({ ...slide, order: index }, slide.id));
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+    });
+  });
 }
 
 async function loadDraft(id) {
@@ -187,6 +228,7 @@ function buildFields() {
       <label class="adjust-row">Horizontal<input id="crop-x" type="range" min="0" max="100" step="1"></label>
       <label class="adjust-row">Vertical<input id="crop-y" type="range" min="0" max="100" step="1"></label>
       <label class="adjust-row">Zoom<input id="crop-zoom" type="range" min="100" max="400" step="1"></label>
+      <label class="toggle-row"><input id="crop-desaturate" type="checkbox">Desaturate (black &amp; white)</label>
       <div class="adjust-actions">
         <button type="button" class="text-button" id="center-photo">Center photo</button>
         <button type="button" class="text-button" id="original-photo">Use original photo</button>
@@ -202,6 +244,7 @@ function buildFields() {
   for (const [id, key] of [['crop-x', 'x'], ['crop-y', 'y'], ['crop-zoom', 'zoom']]) {
     el(id).oninput = event => update({ [key]: Number(event.target.value) / 100 });
   }
+  el('crop-desaturate').onchange = event => update({ desaturate: event.target.checked }, true);
   el('center-photo').onclick = () => {
     update({ x: .5, y: .5, zoom: 1 }, true);
     refreshCropControls();
@@ -210,7 +253,7 @@ function buildFields() {
     photoOperation++;
     adjusted.delete(template.id);
     currentImage = null;
-    update({ photo: null, x: .5, y: .5, zoom: 1 }, true);
+    update({ photo: null, x: .5, y: .5, zoom: 1, desaturate: false }, true);
     refreshCropControls();
     el('choose-photo').focus();
   };
@@ -223,12 +266,122 @@ function refreshCropControls() {
   el('crop-x').value = draft.x * 100;
   el('crop-y').value = draft.y * 100;
   el('crop-zoom').value = draft.zoom * 100;
+  el('crop-desaturate').checked = !!draft.desaturate;
 }
 
 async function imageFromBlob(blob) {
   const url = URL.createObjectURL(blob);
   try { return await loadImage(url); }
   finally { URL.revokeObjectURL(url); }
+}
+
+async function decodeSlideMedia(slideTemplate, slideDraft) {
+  let replacement = null;
+  const slideMedia = new Map();
+  if (slideTemplate.layers) {
+    for (const layer of slideTemplate.layers.filter(item => item.mediaKey)) {
+      const blob = slideDraft[layer.mediaKey]?.blob;
+      if (!blob) continue;
+      const image = await imageFromBlob(blob).catch(() => null);
+      if (image) slideMedia.set(layer.mediaKey, image);
+    }
+  } else if (slideDraft.photo) {
+    replacement = await imageFromBlob(slideDraft.photo).catch(() => null);
+  }
+  return { replacement, media: slideMedia };
+}
+
+async function renderSlide(slideCanvas, slide) {
+  const slideTemplate = templates.find(item => item.id === slide.templateId);
+  if (!slideTemplate) return;
+  const { replacement, media: slideMedia } = await decodeSlideMedia(slideTemplate, slide.draft);
+  return render(slideCanvas, slideTemplate, slide.draft, originals, replacement, slideMedia);
+}
+
+function addCurrentToCarousel() {
+  carousel.push({ id: crypto.randomUUID(), templateId: template.id, draft: structuredClone(draft) });
+  renderCarouselTray();
+  showFeedback('Added to the carousel.');
+  void persistCarousel();
+}
+
+function renderCarouselTray() {
+  const count = carousel.length;
+  el('carousel-count').textContent = `${count} slide${count === 1 ? '' : 's'}`;
+  el('carousel-download').disabled = count === 0;
+  const track = el('carousel-track');
+  track.replaceChildren();
+
+  const addTile = document.createElement('button');
+  addTile.type = 'button';
+  addTile.className = 'carousel-slide carousel-add-tile';
+  addTile.innerHTML = '<span class="add-icon" aria-hidden="true">+</span><span class="add-label">Add template</span>';
+  addTile.setAttribute('aria-label', 'Choose a template to add to the carousel');
+  addTile.onclick = () => {
+    pendingCarouselAdd = true;
+    picker.showModal();
+  };
+  track.append(addTile);
+
+  carousel.forEach((slide, index) => {
+    const card = document.createElement('div');
+    card.className = 'carousel-slide';
+    const slideCanvas = document.createElement('canvas');
+    slideCanvas.width = 160;
+    slideCanvas.height = 200;
+    slideCanvas.setAttribute('aria-hidden', 'true');
+    card.append(slideCanvas);
+    void renderSlide(slideCanvas, slide);
+
+    const actions = document.createElement('div');
+    actions.className = 'carousel-slide-actions';
+    const left = document.createElement('button');
+    left.type = 'button';
+    left.className = 'slide-move';
+    left.textContent = '‹';
+    left.disabled = index === 0;
+    left.setAttribute('aria-label', `Move slide ${index + 1} earlier`);
+    left.onclick = () => moveCarouselSlide(index, -1);
+    const indexLabel = document.createElement('span');
+    indexLabel.className = 'carousel-slide-index';
+    indexLabel.textContent = String(index + 1);
+    const right = document.createElement('button');
+    right.type = 'button';
+    right.className = 'slide-move';
+    right.textContent = '›';
+    right.disabled = index === count - 1;
+    right.setAttribute('aria-label', `Move slide ${index + 1} later`);
+    right.onclick = () => moveCarouselSlide(index, 1);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'slide-remove';
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `Remove slide ${index + 1}`);
+    remove.onclick = () => removeCarouselSlide(index);
+    actions.append(left, indexLabel, right, remove);
+    card.append(actions);
+    track.append(card);
+  });
+  syncCarouselBarHeight();
+}
+
+function syncCarouselBarHeight() {
+  const bar = el('carousel-bar');
+  document.documentElement.style.setProperty('--carousel-bar-height', bar.hidden ? '0px' : `${bar.offsetHeight}px`);
+}
+
+function moveCarouselSlide(index, delta) {
+  const next = index + delta;
+  if (next < 0 || next >= carousel.length) return;
+  [carousel[index], carousel[next]] = [carousel[next], carousel[index]];
+  renderCarouselTray();
+  void persistCarousel();
+}
+
+function removeCarouselSlide(index) {
+  carousel.splice(index, 1);
+  renderCarouselTray();
+  void persistCarousel();
 }
 
 async function replacePhoto(file) {
@@ -248,7 +401,7 @@ async function replacePhoto(file) {
     if (id !== template.id || operation !== photoOperation) return;
     currentImage = nextImage;
     adjusted.set(id, nextImage);
-    update({ photo: blob, x: .5, y: .5, zoom: 1 }, true);
+    update({ photo: blob, x: .5, y: .5, zoom: 1, desaturate: false }, true);
     refreshCropControls();
   } catch (error) {
     if (id === template.id && operation === photoOperation) showFeedback(error.message);
@@ -354,8 +507,9 @@ canvas.addEventListener('lostpointercapture', () => {
 });
 
 el('browse').onclick = () => picker.showModal();
-el('close-picker').onclick = () => picker.close();
-picker.addEventListener('click', event => { if (event.target === picker) picker.close(); });
+el('close-picker').onclick = () => { pendingCarouselAdd = false; picker.close(); };
+picker.addEventListener('click', event => { if (event.target === picker) { pendingCarouselAdd = false; picker.close(); } });
+picker.addEventListener('cancel', () => { pendingCarouselAdd = false; });
 fields.addEventListener('submit', event => event.preventDefault());
 el('reset').onclick = () => {
   photoOperation++;
@@ -379,6 +533,49 @@ el('download').onclick = () => {
   }, 'image/png');
 };
 
+el('carousel-enable').onchange = event => {
+  const enabled = event.target.checked;
+  el('carousel-bar').hidden = !enabled;
+  syncCarouselBarHeight();
+  try { localStorage.setItem('enigma-carousel-enabled', enabled ? '1' : ''); } catch {}
+};
+window.addEventListener('resize', syncCarouselBarHeight);
+
+el('carousel-download').onclick = async () => {
+  if (!carousel.length) return;
+  const button = el('carousel-download');
+  button.disabled = true;
+  try {
+    const files = [];
+    let overflowCount = 0;
+    for (const [index, slide] of carousel.entries()) {
+      const slideTemplate = templates.find(item => item.id === slide.templateId);
+      if (!slideTemplate) continue;
+      const slideCanvas = document.createElement('canvas');
+      slideCanvas.width = width;
+      slideCanvas.height = height;
+      if (await renderSlide(slideCanvas, slide)) overflowCount++;
+      const blob = await new Promise(resolve => slideCanvas.toBlob(resolve, 'image/png'));
+      if (!blob) continue;
+      const data = new Uint8Array(await blob.arrayBuffer());
+      const number = String(index + 1).padStart(2, '0');
+      files.push({ name: `${number}-${slideTemplate.id}.png`, data });
+    }
+    if (!files.length) throw new Error('The carousel could not be exported.');
+    const zip = createZip(files);
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(zip);
+    link.download = 'enigma-carousel.zip';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    if (overflowCount) showFeedback(`${overflowCount} slide${overflowCount === 1 ? '' : 's'} had copy that didn’t fit — exported as-is.`);
+  } catch (error) {
+    showFeedback(error.message ?? 'The carousel could not be exported.');
+  } finally {
+    button.disabled = carousel.length === 0;
+  }
+};
+
 async function init() {
   let last;
   try { last = localStorage.getItem('enigma-active-template'); } catch {}
@@ -392,6 +589,14 @@ async function init() {
   originals = Object.fromEntries(images);
   assetsReady = true;
   await selectTemplate(initial);
+
+  const savedSlides = await loadCarouselSlides().catch(() => []);
+  carousel.push(...savedSlides.sort((a, b) => a.order - b.order));
+  let carouselEnabled = false;
+  try { carouselEnabled = localStorage.getItem('enigma-carousel-enabled') === '1'; } catch {}
+  el('carousel-enable').checked = carouselEnabled;
+  el('carousel-bar').hidden = !carouselEnabled;
+  renderCarouselTray();
 
   const groups = new Map();
   for (const item of templates) {
@@ -423,6 +628,10 @@ async function init() {
     button.onclick = async () => {
       await selectTemplate(item);
       picker.close();
+      if (pendingCarouselAdd) {
+        pendingCarouselAdd = false;
+        addCurrentToCarousel();
+      }
     };
     groups.get(item.category).append(button);
   }
@@ -447,7 +656,8 @@ function buildMediaField(layer) {
     <div class="portrait-controls">
       ${isLogo ? '' : `<label class="adjust-row">Horizontal<input type="range" min="0" max="100" step="1" data-crop="x"></label>
       <label class="adjust-row">Vertical<input type="range" min="0" max="100" step="1" data-crop="y"></label>
-      <label class="adjust-row">Zoom<input type="range" min="100" max="400" step="1" data-crop="zoom"></label>`}
+      <label class="adjust-row">Zoom<input type="range" min="100" max="400" step="1" data-crop="zoom"></label>
+      <label class="toggle-row"><input type="checkbox" data-toggle="desaturate">Desaturate (black &amp; white)</label>`}
       <button type="button" class="text-button restore-media">Use original ${isLogo ? 'logo' : 'photo'}</button>
     </div>`;
   panel.querySelector('.field-label').textContent = layer.label;
@@ -458,10 +668,14 @@ function buildMediaField(layer) {
   const input = panel.querySelector('input[type=file]');
   const choose = panel.querySelector('button');
   const controls = panel.querySelector('.portrait-controls');
-  const ranges = [...controls.querySelectorAll('input')];
+  const ranges = [...controls.querySelectorAll('input[type=range]')];
+  const desaturateToggle = controls.querySelector('input[data-toggle=desaturate]');
   const refresh = () => {
     controls.hidden = !draft[key];
-    if (draft[key]) ranges.forEach(range => { range.value = draft[key][range.dataset.crop] * 100; });
+    if (draft[key]) {
+      ranges.forEach(range => { range.value = draft[key][range.dataset.crop] * 100; });
+      if (desaturateToggle) desaturateToggle.checked = !!draft[key].desaturate;
+    }
   };
   cropControls.set(key, refresh);
   choose.setAttribute('aria-label', isLogo ? 'Replace award logo' : `Replace ${layer.label.toLowerCase()}`);
@@ -479,7 +693,7 @@ function buildMediaField(layer) {
       const image = await imageFromBlob(file);
       if (request !== revision || active !== selection || resetVersion !== photoOperation) return;
       media.set(key, image);
-      update({ [key]: { blob: file, x: .5, y: .5, zoom: 1 } }, true);
+      update({ [key]: { blob: file, x: .5, y: .5, zoom: 1, desaturate: false } }, true);
       refresh();
     } catch (error) {
       if (active === selection && request === revision) showFeedback(error.message);
@@ -488,6 +702,8 @@ function buildMediaField(layer) {
   ranges.forEach(range => {
     range.oninput = () => update({ [key]: { ...draft[key], [range.dataset.crop]: Number(range.value) / 100 } });
   });
+  if (desaturateToggle) desaturateToggle.onchange = () =>
+    update({ [key]: { ...draft[key], desaturate: desaturateToggle.checked } }, true);
   controls.querySelector('button').onclick = () => {
     revision++;
     media.delete(key);
