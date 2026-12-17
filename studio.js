@@ -26,6 +26,7 @@ const recordKey = item => item.draftKey ?? item.id;
 const bytesToMB = 1024 * 1024;
 let database;
 const carousel = [];
+const slideCanvases = new Map();
 let pendingCarouselAdd = false;
 
 function openDatabase(version) {
@@ -132,6 +133,7 @@ function repaint() {
   canvas.setAttribute('aria-label', `${template.category}, ${template.title}. ${copy}`);
   artboard.classList.toggle('crop-ready', !!currentImage || template.layers?.some(layer => layer.kind === 'photo' && draft[layer.mediaKey]));
   el('reset').disabled = !hasEdits();
+  refreshLiveCarouselThumbnails();
 }
 
 function update(changes, immediate = false) {
@@ -291,15 +293,30 @@ async function decodeSlideMedia(slideTemplate, slideDraft) {
   return { replacement, media: slideMedia };
 }
 
+// Carousel slides track only a templateId and always resolve the current draft at
+// render/export time, so editing a template after adding it keeps every slide (and the
+// exported zip) in sync instead of freezing a snapshot from the moment it was added.
+async function draftForTemplateId(templateId) {
+  if (templateId === template.id) return draft;
+  const slideTemplate = templates.find(item => item.id === templateId);
+  if (!slideTemplate) return null;
+  const key = recordKey(slideTemplate);
+  if (drafts.has(key)) return drafts.get(key);
+  const stored = await loadDraft(key).catch(() => null);
+  return { ...defaultDraft(slideTemplate), ...stored };
+}
+
 async function renderSlide(slideCanvas, slide) {
   const slideTemplate = templates.find(item => item.id === slide.templateId);
   if (!slideTemplate) return;
-  const { replacement, media: slideMedia } = await decodeSlideMedia(slideTemplate, slide.draft);
-  return render(slideCanvas, slideTemplate, slide.draft, originals, replacement, slideMedia);
+  const slideDraft = await draftForTemplateId(slide.templateId);
+  if (!slideDraft) return;
+  const { replacement, media: slideMedia } = await decodeSlideMedia(slideTemplate, slideDraft);
+  return render(slideCanvas, slideTemplate, slideDraft, originals, replacement, slideMedia);
 }
 
 function addCurrentToCarousel() {
-  carousel.push({ id: crypto.randomUUID(), templateId: template.id, draft: structuredClone(draft) });
+  carousel.push({ id: crypto.randomUUID(), templateId: template.id });
   renderCarouselTray();
   showFeedback('Added to the carousel.');
   void persistCarousel();
@@ -311,6 +328,7 @@ function renderCarouselTray() {
   el('carousel-download').disabled = count === 0;
   const track = el('carousel-track');
   track.replaceChildren();
+  slideCanvases.clear();
 
   const addTile = document.createElement('button');
   addTile.type = 'button';
@@ -331,6 +349,7 @@ function renderCarouselTray() {
     slideCanvas.height = 200;
     slideCanvas.setAttribute('aria-hidden', 'true');
     card.append(slideCanvas);
+    slideCanvases.set(slide.id, slideCanvas);
     void renderSlide(slideCanvas, slide);
 
     const actions = document.createElement('div');
@@ -368,6 +387,18 @@ function renderCarouselTray() {
 function syncCarouselBarHeight() {
   const bar = el('carousel-bar');
   document.documentElement.style.setProperty('--carousel-bar-height', bar.hidden ? '0px' : `${bar.offsetHeight}px`);
+}
+
+// Keeps carousel thumbnails for the template currently being edited in sync as you type,
+// without rebuilding the whole tray (and losing scroll position) on every keystroke.
+function refreshLiveCarouselThumbnails() {
+  if (el('carousel-bar').hidden || !carousel.length) return;
+  const activeKey = recordKey(template);
+  for (const slide of carousel) {
+    if (recordKey(templates.find(item => item.id === slide.templateId) ?? {}) !== activeKey) continue;
+    const slideCanvas = slideCanvases.get(slide.id);
+    if (slideCanvas) void renderSlide(slideCanvas, slide);
+  }
 }
 
 function moveCarouselSlide(index, delta) {
@@ -533,12 +564,15 @@ el('download').onclick = () => {
   }, 'image/png');
 };
 
-el('carousel-enable').onchange = event => {
-  const enabled = event.target.checked;
+function setCarouselEnabled(enabled) {
+  el('carousel-enable').checked = enabled;
   el('carousel-bar').hidden = !enabled;
   syncCarouselBarHeight();
   try { localStorage.setItem('enigma-carousel-enabled', enabled ? '1' : ''); } catch {}
-};
+}
+
+el('carousel-enable').onchange = event => setCarouselEnabled(event.target.checked);
+el('carousel-collapse').onclick = () => setCarouselEnabled(false);
 window.addEventListener('resize', syncCarouselBarHeight);
 
 el('carousel-download').onclick = async () => {
@@ -594,8 +628,8 @@ async function init() {
   carousel.push(...savedSlides.sort((a, b) => a.order - b.order));
   let carouselEnabled = false;
   try { carouselEnabled = localStorage.getItem('enigma-carousel-enabled') === '1'; } catch {}
-  el('carousel-enable').checked = carouselEnabled;
   el('carousel-bar').hidden = !carouselEnabled;
+  el('carousel-enable').checked = carouselEnabled;
   renderCarouselTray();
 
   const groups = new Map();
